@@ -11,4 +11,8 @@
     <ItemGroup>
       <PackageReference Include="Spice86.Shared" />
     </ItemGroup>
+    <!-- Loaded at runtime by BrowserAudioInterop -->
+    <ItemGroup>
+      <EmbeddedResource Include="Backend\Audio\CrossPlatform\Browser\*.js" LogicalName="Spice86.Audio.%(Filename)%(Extension)" />
+    </ItemGroup>
 </Project>
