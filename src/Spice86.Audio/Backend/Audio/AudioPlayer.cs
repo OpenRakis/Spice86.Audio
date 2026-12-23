@@ -45,11 +45,39 @@ public abstract class AudioPlayer : IDisposable {
     }
 
     /// <summary>
-    /// Writes the audio data to the rendering backend
+    /// Writes the audio data to the rendering backend, blocking the calling thread until all of it is accepted.
     /// </summary>
     /// <param name="data">The data to write</param>
-    /// <returns>The length of data written. Equal to the input data length.</returns>
+    /// <returns>The length of data written. Equal to the input data length, unless the player was disposed.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// In the browser, where the thread cannot block, if there is no room for all of the data. Nothing is written then.
+    /// Use <see cref="TryWriteData"/> and <see cref="WaitForSpaceAsync"/> there.
+    /// </exception>
     public abstract int WriteData(Span<float> data);
+
+    /// <summary>
+    /// Writes as much of the audio data as the backend has room for, without blocking.
+    /// Call again with the rest of the data after <see cref="WaitForSpaceAsync"/> completes.
+    /// </summary>
+    /// <param name="data">The data to write. The accepted part may be overwritten with zeros.</param>
+    /// <returns>The number of samples accepted, from the start of <paramref name="data"/>. May be zero.</returns>
+    public virtual int TryWriteData(Span<float> data) =>
+        throw new NotSupportedException($"{GetType().Name} does not support non-blocking writes.");
+
+    /// <summary>
+    /// Waits, without blocking the thread, until <see cref="TryWriteData"/> has room for
+    /// <paramref name="samples"/> samples. If that is more than the backend can ever buffer,
+    /// the wait ends when its buffer is empty.
+    /// </summary>
+    /// <param name="samples">Number of samples to make room for, counting every channel.</param>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns>True once there is room; false if the player was disposed.</returns>
+    public virtual Task<bool> WaitForSpaceAsync(int samples, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException($"{GetType().Name} does not support non-blocking writes.");
+
+    private protected static InvalidOperationException CreateWouldBlockException() =>
+        new($"{nameof(WriteData)} cannot wait for room in the audio buffer, because threads cannot block in the browser. " +
+            $"Use {nameof(TryWriteData)} and {nameof(WaitForSpaceAsync)}.");
 
     /// <summary>
     /// Starts audio playback.

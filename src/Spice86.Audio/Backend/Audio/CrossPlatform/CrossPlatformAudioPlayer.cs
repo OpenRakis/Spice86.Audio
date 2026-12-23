@@ -94,10 +94,21 @@ public sealed class CrossPlatformAudioPlayer : AudioPlayer {
 
     /// <inheritdoc/>
     public override int WriteData(Span<float> data) {
+        if (OperatingSystem.IsBrowser() && _queue.IsRunning && _queue.MaxCapacity - _queue.Size < data.Length) {
+            throw CreateWouldBlockException();
+        }
+
         // BulkEnqueue(Span<T>) processes in chunks within lock acquisitions,
         // avoiding the need to copy to a temporary array.
         return _queue.BulkEnqueue(data);
     }
+
+    /// <inheritdoc/>
+    public override int TryWriteData(Span<float> data) => _queue.NonblockingBulkEnqueue(data);
+
+    /// <inheritdoc/>
+    public override Task<bool> WaitForSpaceAsync(int samples, CancellationToken cancellationToken = default) =>
+        _queue.WaitForSpaceAsync(samples, cancellationToken);
 
     /// <summary>
     /// Gets the number of queued samples.

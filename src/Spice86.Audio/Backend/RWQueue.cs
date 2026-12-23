@@ -29,6 +29,8 @@ public sealed class RWQueue<T> where T : struct
     private readonly object _mutex = new();
     private int _capacity;
     private bool _isRunning = true;
+    // Completed and replaced whenever space is freed. Null while nobody waits asynchronously.
+    private TaskCompletionSource? _spaceFreed;
 
     /// <summary>
     /// Moves items from <paramref name="source"/> into the circular buffer at <c>_tail</c>,
@@ -70,6 +72,17 @@ public sealed class RWQueue<T> where T : struct
         }
         _head = (_head + numItems) % _capacity;
         _count -= numItems;
+        SignalSpaceFreed();
+    }
+
+    /// <summary>
+    /// Wakes asynchronous waiters so that they check the queue again. Call with the lock held.
+    /// Their continuations run on the thread pool, never on the calling (audio) thread.
+    /// </summary>
+    private void SignalSpaceFreed()
+    {
+        _spaceFreed?.TrySetResult();
+        _spaceFreed = null;
     }
 
     /// <summary>
@@ -106,6 +119,7 @@ public sealed class RWQueue<T> where T : struct
             _tail = itemsToCopy % newCapacity;
             _count = itemsToCopy;
             _capacity = newCapacity;
+            SignalSpaceFreed();
         }
     }
 
@@ -213,6 +227,7 @@ public sealed class RWQueue<T> where T : struct
             }
             _isRunning = false;
             Monitor.PulseAll(_mutex);
+            SignalSpaceFreed();
         }
     }
 
@@ -227,6 +242,7 @@ public sealed class RWQueue<T> where T : struct
             _tail = 0;
             _count = 0;
             Monitor.PulseAll(_mutex);
+            SignalSpaceFreed();
         }
     }
 
@@ -298,6 +314,7 @@ public sealed class RWQueue<T> where T : struct
                 _buffer[_head] = default;
                 _head = (_head + 1) % _capacity;
                 _count--;
+                SignalSpaceFreed();
                 Monitor.Pulse(_mutex);
                 success = true;
                 return item;
@@ -406,6 +423,36 @@ public sealed class RWQueue<T> where T : struct
 
             Monitor.Pulse(_mutex);
             return numItems;
+        }
+    }
+
+    /// <summary>
+    /// Waits without blocking a thread until the queue has room for <paramref name="numItems"/> items.
+    /// A request larger than the capacity completes once the queue is empty.
+    /// </summary>
+    /// <param name="numItems">Number of free slots to wait for.</param>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns>True once there is room; false if the queue was stopped.</returns>
+    public async Task<bool> WaitForSpaceAsync(int numItems, CancellationToken cancellationToken = default)
+    {
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Task spaceFreed;
+            lock (_mutex)
+            {
+                if (!_isRunning)
+                {
+                    return false;
+                }
+                if (_capacity - _count >= Math.Min(numItems, _capacity))
+                {
+                    return true;
+                }
+                _spaceFreed ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                spaceFreed = _spaceFreed.Task;
+            }
+            await spaceFreed.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
