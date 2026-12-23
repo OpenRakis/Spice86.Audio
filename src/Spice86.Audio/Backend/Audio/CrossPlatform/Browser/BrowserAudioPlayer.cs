@@ -20,6 +20,7 @@ public sealed class BrowserAudioPlayer : AudioPlayer {
     private int _queuedSamples;
     private bool _started;
     private bool _muted;
+    private string? _failure;
     private TaskCompletionSource? _spaceFreed;
 
     /// <summary>
@@ -37,13 +38,17 @@ public sealed class BrowserAudioPlayer : AudioPlayer {
         Format = format with { SampleRate = sampleRate };
         BufferFrames = bufferFrames;
 
-        int capacityFrames = Math.Max(bufferFrames + sampleRate * Math.Max(prebufferMs, MinReserveMs) / 1000,
-            sampleRate * BrowserAudio.Options.LatencyMs / 1000);
-        _capacity = capacityFrames * format.Channels;
+        long capacityFrames = Math.Max(bufferFrames + (long)sampleRate * Math.Max(prebufferMs, MinReserveMs) / 1000,
+            (long)sampleRate * BrowserAudio.Options.LatencyMs / 1000);
+        if (capacityFrames * format.Channels > int.MaxValue / sizeof(float)) {
+            throw new ArgumentException($"A buffer of {capacityFrames} frames is too large. " +
+                $"Lower {nameof(bufferFrames)}, {nameof(prebufferMs)} or {nameof(BrowserAudioOptions.LatencyMs)}.");
+        }
+        _capacity = (int)capacityFrames * format.Channels;
         // A write has room once only the reserve is left. Report often enough to learn that before the reserve is played.
-        int reserveFrames = capacityFrames - bufferFrames;
+        int reserveFrames = (int)capacityFrames - bufferFrames;
         int reportSamples = Math.Min(bufferFrames, reserveFrames) / 2 * format.Channels;
-        _stream = BrowserAudioInterop.OpenStream(host, format.Channels, _capacity, reportSamples, OnReport);
+        _stream = BrowserAudioInterop.OpenStream(host, format.Channels, _capacity, reportSamples, OnReport, OnFailure);
     }
 
     /// <summary>
@@ -88,6 +93,7 @@ public sealed class BrowserAudioPlayer : AudioPlayer {
 
     /// <inheritdoc/>
     public override int TryWriteData(Span<float> data) {
+        ThrowIfFailed();
         int accepted = Math.Min(data.Length, _capacity - _queuedSamples);
         if (_disposed || accepted == 0) {
             return 0;
@@ -102,6 +108,7 @@ public sealed class BrowserAudioPlayer : AudioPlayer {
         // An incomplete frame stays in the buffer until the rest of it is written, so don't wait for that part.
         int wanted = Math.Min(samples, _capacity - (Format.Channels - 1));
         while (!_disposed) {
+            ThrowIfFailed();
             cancellationToken.ThrowIfCancellationRequested();
             if (_capacity - _queuedSamples >= wanted) {
                 return true;
@@ -139,6 +146,20 @@ public sealed class BrowserAudioPlayer : AudioPlayer {
         _queuedSamples -= consumedSamples;
         Underruns = underruns;
         SignalSpaceFreed();
+    }
+
+    /// <summary>
+    /// Called when .NET runs in a worker and the page could not create the audio worklet node.
+    /// </summary>
+    private void OnFailure(string message) {
+        _failure = message;
+        SignalSpaceFreed();
+    }
+
+    private void ThrowIfFailed() {
+        if (_failure != null && !_disposed) {
+            throw new InvalidOperationException($"The browser could not open the audio stream: {_failure}");
+        }
     }
 
     private void SignalSpaceFreed() {

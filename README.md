@@ -469,6 +469,8 @@ worker.addEventListener('message', async ({ data }) => {
 });
 ```
 
+`serve` returns a function that shuts the page's audio output down. Call it if the page terminates the worker.
+
 **With a strict Content-Security-Policy** the embedded scripts are blocked, because they load through `data:` and `blob:` URLs. Copy the two files from the `browser` folder of the NuGet package to your site and pass their location:
 
 ```csharp

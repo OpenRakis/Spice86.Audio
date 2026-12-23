@@ -54,7 +54,8 @@ internal static partial class BrowserAudioInterop {
 
     [JSImport("openStream", ModuleName)]
     public static partial JSObject OpenStream(JSObject host, int channels, int capacity, int reportSamples,
-        [JSMarshalAs<JSType.Function<JSType.Number, JSType.Number>>] Action<int, int> onReport);
+        [JSMarshalAs<JSType.Function<JSType.Number, JSType.Number>>] Action<int, int> onReport,
+        [JSMarshalAs<JSType.Function<JSType.String>>] Action<string> onFailure);
 
     [JSImport("write", ModuleName)]
     public static partial void Write(JSObject stream, [JSMarshalAs<JSType.MemoryView>] Span<byte> interleavedFloats);

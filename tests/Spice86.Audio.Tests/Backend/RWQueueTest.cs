@@ -195,6 +195,21 @@ public class RWQueueTest {
     }
 
     [Fact]
+    public void NonblockingBulkDequeue_WithGroupSize_LeavesIncompleteGroupQueued() {
+        RWQueue<int> queue = new RWQueue<int>(8);
+        queue.BulkEnqueue([1, 2, 3], 0, 3);
+        int[] target = [7, 7, 7, 7];
+
+        queue.NonblockingBulkDequeue(target, 4, groupSize: 2).Should().Be(2);
+        queue.NonblockingBulkDequeue(target.AsSpan(2), 2, groupSize: 2).Should().Be(0);
+        target.Should().Equal(1, 2, 7, 7);
+
+        queue.Enqueue(4);
+        queue.NonblockingBulkDequeue(target, 4, groupSize: 2).Should().Be(2);
+        target.Should().Equal(3, 4, 7, 7);
+    }
+
+    [Fact]
     public void NonblockingBulkDequeue_AfterStop_DrainsRemainingItems() {
         RWQueue<int> queue = new RWQueue<int>(4);
         queue.Enqueue(1);

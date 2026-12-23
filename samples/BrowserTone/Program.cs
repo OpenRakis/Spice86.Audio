@@ -11,8 +11,10 @@ using Spice86.Audio.Filters;
 internal static partial class Tone {
     private const double Frequency = 440.0;
     private const float Volume = 0.2f;
+    private const int DefaultFramesPerBuffer = 1024;
 
     private static AudioPlayer? _player;
+    private static bool _muted;
 
     private static void Main() {
     }
@@ -26,8 +28,12 @@ internal static partial class Tone {
         if (_player != null) {
             return;
         }
+        if (framesPerBuffer <= 0) {
+            framesPerBuffer = DefaultFramesPerBuffer;
+        }
         _player = new AudioPlayerFactory(AudioEngine.CrossPlatform)
             .CreatePlayer(48000, framesPerBuffer, prebufferMs: 25, allowNegotiate: false);
+        SetMuted(_muted);
         _player.Start();
         _ = RunMixerAsync(_player, framesPerBuffer);
     }
@@ -40,6 +46,7 @@ internal static partial class Tone {
 
     [JSExport]
     internal static void SetMuted(bool muted) {
+        _muted = muted;
         if (muted) {
             _player?.MuteOutput();
         } else {
@@ -57,12 +64,16 @@ internal static partial class Tone {
         double phase = 0;
         float[] buffer = new float[framesPerBuffer * channels];
 
-        while (await player.WaitForSpaceAsync(buffer.Length)) {
-            for (int i = 0; i < buffer.Length; i += channels) {
-                buffer.AsSpan(i, channels).Fill((float)Math.Sin(phase) * Volume);
-                phase = (phase + step) % (2 * Math.PI);
+        try {
+            while (await player.WaitForSpaceAsync(buffer.Length)) {
+                for (int i = 0; i < buffer.Length; i += channels) {
+                    buffer.AsSpan(i, channels).Fill((float)Math.Sin(phase) * Volume);
+                    phase = (phase + step) % (2 * Math.PI);
+                }
+                player.TryWriteData(buffer);
             }
-            player.TryWriteData(buffer);
+        } catch (InvalidOperationException e) {
+            Console.Error.WriteLine(e.Message);
         }
     }
 }

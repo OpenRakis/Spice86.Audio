@@ -505,12 +505,15 @@ public sealed class RWQueue<T> where T : struct
     /// </summary>
     /// <param name="target">Destination span for dequeued items.</param>
     /// <param name="numRequested">Number of items to dequeue.</param>
-    /// <returns>Number of items actually dequeued. Zero if the queue is empty.</returns>
-    public int NonblockingBulkDequeue(Span<T> target, int numRequested)
+    /// <param name="groupSize">Only dequeue whole groups of this many items, such as the samples of an audio frame.
+    /// An incomplete group stays in the queue.</param>
+    /// <returns>Number of items actually dequeued. Zero if the queue does not hold a whole group.</returns>
+    public int NonblockingBulkDequeue(Span<T> target, int numRequested, int groupSize = 1)
     {
         lock (_mutex)
         {
             int numItems = Math.Min(_count, numRequested);
+            numItems -= numItems % groupSize;
             if (numItems <= 0)
             {
                 return 0;

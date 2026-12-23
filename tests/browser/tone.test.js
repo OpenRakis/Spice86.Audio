@@ -70,6 +70,7 @@ async function open(t, url) {
     AudioNode.prototype.connect = function (target, ...rest) {
       if (target instanceof AudioDestinationNode) {
         globalThis.tap = new AnalyserNode(this.context, { fftSize: 8192, smoothingTimeConstant: 0 });
+        globalThis.tapTime = this.context.currentTime;
         connect.call(this, globalThis.tap);
       }
       return connect.call(this, target, ...rest);
@@ -79,9 +80,12 @@ async function open(t, url) {
   return page;
 }
 
+// Half a second after the player was connected, so that listen() hears only what came after that.
+const playing = (page) => page.waitForFunction(() => globalThis.tap?.context.currentTime > globalThis.tapTime + 0.5);
+
 async function start(page) {
   await page.click('#start:enabled', { timeout: 30_000 });
-  await page.waitForFunction(() => globalThis.tap?.context.currentTime > 0.5);
+  await playing(page);
 }
 
 // Loudness and pitch of the last 170 ms.
@@ -179,7 +183,8 @@ test('page: initialization can be retried with hosted scripts', async (t) => {
     await Tone.Initialize(100, '/audio');
     Tone.Start(1024);
   });
-  await page.waitForFunction(() => globalThis.tap?.context.currentTime > 0.5);
+  await page.click('p');
+  await playing(page);
   await assertTone(page);
 });
 
@@ -215,4 +220,106 @@ test('worker: long stalls of the page cause no gaps', { todo: webkitGaps }, asyn
   await block(page, 300);
   assert.equal(await underruns(page), 0);
   await assertTone(page);
+});
+
+test('page: a long latency is honoured', async (t) => {
+  // 45000 ms * 48000 Hz does not fit in 32 bits.
+  const page = await open(t, '/?latency=45000');
+  await start(page);
+  await block(page, 300);
+  assert.equal(await underruns(page), 0);
+  await assertTone(page);
+});
+
+test('sample: a frame count of 0 uses the default', async (t) => {
+  const page = await open(t, '/?frames=0');
+  await start(page);
+  await page.waitForTimeout(500);
+  await assertTone(page);
+});
+
+test('sample: mute applies to players that start later', async (t) => {
+  const page = await open(t, '/?');
+  await page.waitForSelector('#start:enabled', { timeout: 30_000 });
+  await page.click('#mute');
+  await start(page);
+  await page.waitForTimeout(500);
+  assert.equal((await listen(page)).rms, 0);
+
+  await page.click('#mute');
+  await page.waitForTimeout(500);
+  await assertTone(page);
+});
+
+test('sample: switching between page and worker keeps the settings', async (t) => {
+  const page = await open(t, '/strict/?scripts=/audio&latency=200');
+  await page.waitForSelector('#start:enabled', { timeout: 30_000 });
+  await page.click('#in-worker');
+  await page.waitForURL(/worker/);
+  assert.equal(new URL(page.url()).searchParams.get('scripts'), '/audio');
+  assert.equal(new URL(page.url()).searchParams.get('latency'), '200');
+  await page.waitForSelector('#start:enabled', { timeout: 30_000 });
+  await page.click('#on-page');
+  await page.waitForURL((url) => !url.searchParams.has('worker'));
+  assert.equal(new URL(page.url()).searchParams.get('scripts'), '/audio');
+});
+
+test('sample: refuses scripts from another site', async (t) => {
+  const page = await open(t, '/?scripts=https://other.example/audio');
+  await page.waitForTimeout(2000);
+  assert.match(page.errors.join(), /has to be on this site/);
+  const requests = await page.evaluate(() => performance.getEntriesByType('resource').map(({ name }) => name));
+  assert.ok(!requests.some((url) => url.includes('other.example')), requests.join());
+});
+
+test('worker: reports a stream that the page cannot open', async (t) => {
+  const page = await open(t, '/?worker');
+  await page.waitForSelector('#start:enabled', { timeout: 30_000 });
+  await page.evaluate(() => {
+    globalThis.AudioWorkletNode = class {
+      constructor() {
+        throw new Error('no node today');
+      }
+    };
+  });
+  const message = page.waitForEvent('console', {
+    predicate: (entry) => entry.text().includes('no node today'),
+    timeout: 10_000,
+  });
+  await page.click('#start');
+  assert.match((await message).text(), /could not open the audio stream/);
+});
+
+test('worker: the page can shut the audio output down', async (t) => {
+  const page = await open(t, '/?');
+  await page.waitForSelector('#start:enabled', { timeout: 30_000 });
+  const states = await page.evaluate(async () => {
+    const { serve } = await import('/audio/spice86-audio.js');
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+    const create = { id: 0, method: 'create', args: [48000, '/audio/spice86-audio-worklet.js', null] };
+
+    // After startup, as for a worker that was terminated.
+    const running = new MessageChannel();
+    const close = serve(running.port2);
+    const reply = new Promise((resolve) => {
+      running.port1.onmessage = resolve;
+    });
+    running.port1.postMessage(create);
+    await reply;
+    const before = audioContext.state;
+    close();
+    await settle();
+    const after = audioContext.state;
+
+    // During startup, as for a worker that gave up waiting.
+    const pending = new MessageChannel();
+    serve(pending.port2);
+    const previous = audioContext;
+    pending.port1.postMessage(create);
+    pending.port1.postMessage({ method: 'close' });
+    await settle();
+    return { before, after, isNew: audioContext !== previous, abandoned: audioContext.state };
+  });
+  assert.notEqual(states.before, 'closed');
+  assert.deepEqual({ ...states, before: '' }, { before: '', after: 'closed', isNew: true, abandoned: 'closed' });
 });

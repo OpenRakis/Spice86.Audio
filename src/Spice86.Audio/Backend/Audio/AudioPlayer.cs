@@ -69,6 +69,11 @@ public abstract class AudioPlayer : IDisposable {
     /// <paramref name="samples"/> samples. If that is more than the backend can ever buffer,
     /// the wait ends when its buffer is empty.
     /// </summary>
+    /// <remarks>
+    /// An incomplete frame in the buffer cannot be played until the rest of it is written, so the wait does not include
+    /// it. After writes that end in the middle of a frame there can be room for up to one frame less than requested.
+    /// Check the result of <see cref="TryWriteData"/>, and write the samples it did not accept again.
+    /// </remarks>
     /// <param name="samples">Number of samples to make room for, counting every channel.</param>
     /// <param name="cancellationToken">Cancels the wait.</param>
     /// <returns>True once there is room; false if the player was disposed.</returns>

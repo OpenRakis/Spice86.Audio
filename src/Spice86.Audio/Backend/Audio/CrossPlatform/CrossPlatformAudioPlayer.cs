@@ -62,8 +62,7 @@ public sealed class CrossPlatformAudioPlayer : AudioPlayer {
         int samplesNeeded = buffer.Length;
         // Leave an incomplete frame in the queue until the rest of it is written. Padding it with silence
         // would shift the samples that follow to the wrong channel.
-        int available = Math.Min(_queue.Size, samplesNeeded);
-        int received = _queue.NonblockingBulkDequeue(buffer, available - available % Format.Channels);
+        int received = _queue.NonblockingBulkDequeue(buffer, samplesNeeded, Format.Channels);
 
         if (received < samplesNeeded) {
             buffer[received..].Clear();

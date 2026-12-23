@@ -16,6 +16,7 @@ sealed class DummyAudioPlayer : AudioPlayer {
     private static readonly TimeSpan MaxCatchUp = TimeSpan.FromMilliseconds(100);
 
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly CancellationTokenSource _disposal = new();
     private TimeSpan _busyUntil;
 
     /// <summary>
@@ -67,15 +68,27 @@ sealed class DummyAudioPlayer : AudioPlayer {
     /// <inheritdoc/>
     public override async Task<bool> WaitForSpaceAsync(int samples, CancellationToken cancellationToken = default) {
         while (!_disposed) {
+            cancellationToken.ThrowIfCancellationRequested();
             TimeSpan remaining = _busyUntil - _clock.Elapsed;
             if (remaining <= TimeSpan.Zero) {
                 return true;
             }
             // Task.Delay rounds down to whole milliseconds.
-            await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds)), cancellationToken)
-                .ConfigureAwait(false);
+            TimeSpan delay = TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
+            using CancellationTokenSource wakeUp =
+                CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposal.Token);
+            // Both reasons to wake up early are handled by the loop.
+            await Task.Delay(delay, wakeUp.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
         return false;
+    }
+
+    /// <inheritdoc/>
+    protected override void Dispose(bool disposing) {
+        base.Dispose(disposing);
+        if (disposing) {
+            _disposal.Cancel();
+        }
     }
 
     /// <inheritdoc/>

@@ -19,6 +19,7 @@ public sealed record BrowserAudioOptions {
     /// Folder URL that serves spice86-audio.js and spice86-audio-worklet.js, relative to the page (or worker script).
     /// By default the copies embedded in the assembly are loaded through data: and blob: URLs. Set this if the site's
     /// Content-Security-Policy blocks those. The files are in the "browser" folder of the NuGet package.
+    /// The scripts run with the page's rights, so never take this value from user input such as the page's query string.
     /// </summary>
     public string? ScriptBaseUrl { get; init; }
 }

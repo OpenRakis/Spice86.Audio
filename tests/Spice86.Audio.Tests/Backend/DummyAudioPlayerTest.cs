@@ -45,6 +45,30 @@ public class DummyAudioPlayerTest {
         player.TryWriteData(new float[2]).Should().Be(0);
     }
 
+    [Fact]
+    public async Task WaitForSpaceAsync_WhenDisposedDuringTheWait_ReturnsFalse() {
+        AudioPlayer player = CreatePlayer();
+        player.TryWriteData(new float[48000 * 2 * 60]);
+        Task<bool> wait = player.WaitForSpaceAsync(2);
+
+        player.Dispose();
+
+        (await wait.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WaitForSpaceAsync_WhenCancelledDuringTheWait_Throws() {
+        using AudioPlayer player = CreatePlayer();
+        player.TryWriteData(new float[48000 * 2 * 60]);
+        using CancellationTokenSource cancellation = new();
+        Task<bool> wait = player.WaitForSpaceAsync(2, cancellation.Token);
+
+        cancellation.Cancel();
+
+        await wait.Invoking(task => task.WaitAsync(TimeSpan.FromSeconds(5)))
+            .Should().ThrowAsync<OperationCanceledException>();
+    }
+
     private static AudioPlayer CreatePlayer() =>
         new AudioPlayerFactory(AudioEngine.Dummy).CreatePlayer(48000, 0, 0, false);
 }

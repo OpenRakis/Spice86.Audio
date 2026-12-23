@@ -9,6 +9,8 @@
 //     }
 //   });
 //
+// serve() returns a function that shuts the audio output down. A page that terminates its worker calls it.
+//
 // Samples then go straight from the worker to the audio thread, so a busy page can't interrupt them.
 // The exception is WebKit, where a busy page still causes gaps.
 
@@ -31,6 +33,8 @@ class PageHost {
     return new PageHost(context);
   }
 
+  #listeners = new AbortController();
+
   constructor(context) {
     this.context = context;
     this.sampleRate = context.sampleRate;
@@ -41,12 +45,17 @@ class PageHost {
         if (event.isTrusted && context.state !== 'running') {
           context.resume().catch(() => {});
         }
-      }, { capture: true, passive: true });
+      }, { capture: true, passive: true, signal: this.#listeners.signal });
     }
   }
 
   async resume() {
     await this.context.resume();
+  }
+
+  close() {
+    this.#listeners.abort();
+    void this.context.close();
   }
 
   open(processorOptions, port) {
@@ -78,6 +87,9 @@ class WorkerHost {
     });
     try {
       host.sampleRate = await Promise.race([host.#call('create', args), timeout]);
+    } catch (error) {
+      port1.postMessage({ method: 'close' }); // The page may still be working on it.
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -113,14 +125,35 @@ class WorkerHost {
 // Page side of a WorkerHost.
 export function serve(port) {
   let host;
+  let closed = false;
+  const close = () => {
+    closed = true;
+    port.close();
+    host?.close();
+    host = undefined;
+  };
   port.onmessage = async ({ data: { id, method, args } }) => {
+    if (method === 'close') {
+      close();
+      return;
+    }
     if (method === 'open') {
-      host.open(...args);
+      const [processorOptions, stream] = args;
+      try {
+        host.open(processorOptions, stream);
+      } catch (error) {
+        stream.postMessage({ error: String(error) });
+      }
       return;
     }
     try {
       if (method === 'create') {
-        host = await PageHost.create(...args);
+        const created = await PageHost.create(...args);
+        if (closed) {
+          created.close();
+          return;
+        }
+        host = created;
         port.postMessage({ id, result: host.sampleRate });
       } else {
         await host.resume();
@@ -130,6 +163,7 @@ export function serve(port) {
       port.postMessage({ id, error: String(error) });
     }
   };
+  return close;
 }
 
 export async function createHost(sampleRate, workletUrl, workletSource) {
@@ -150,9 +184,15 @@ export function resume(host) {
   return host.resume();
 }
 
-export function openStream(host, channels, capacity, reportSamples, onReport) {
+export function openStream(host, channels, capacity, reportSamples, onReport, onFailure) {
   const { port1, port2 } = new MessageChannel();
-  port1.onmessage = ({ data: [consumed, underruns] }) => onReport(consumed, underruns);
+  port1.onmessage = ({ data }) => {
+    if (data.error === undefined) {
+      onReport(data[0], data[1]);
+    } else {
+      onFailure(data.error);
+    }
+  };
   host.open({ channels, capacity, reportSamples }, port2);
   return port1;
 }
