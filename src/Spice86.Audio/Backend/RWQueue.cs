@@ -452,6 +452,30 @@ public sealed class RWQueue<T> where T : struct
     }
 
     /// <summary>
+    /// Non-blocking bulk dequeue into a span. Takes the items that are available, up to
+    /// <paramref name="numRequested"/>, and leaves the rest of the target span untouched.
+    /// Items left in a stopped queue can still be dequeued.
+    /// </summary>
+    /// <param name="target">Destination span for dequeued items.</param>
+    /// <param name="numRequested">Number of items to dequeue.</param>
+    /// <returns>Number of items actually dequeued. Zero if the queue is empty.</returns>
+    public int NonblockingBulkDequeue(Span<T> target, int numRequested)
+    {
+        lock (_mutex)
+        {
+            int numItems = Math.Min(_count, numRequested);
+            if (numItems <= 0)
+            {
+                return 0;
+            }
+
+            MoveOut(target.Slice(0, numItems));
+            Monitor.Pulse(_mutex);
+            return numItems;
+        }
+    }
+
+    /// <summary>
     /// Blocking bulk dequeue into an array.
     /// </summary>
     /// <param name="target">Destination array for dequeued items.</param>

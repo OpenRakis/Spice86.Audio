@@ -60,7 +60,7 @@ public sealed class CrossPlatformAudioPlayer : AudioPlayer {
         }
 
         int samplesNeeded = buffer.Length;
-        int received = _queue.BulkDequeue(buffer, samplesNeeded);
+        int received = _queue.NonblockingBulkDequeue(buffer, samplesNeeded);
 
         if (received < samplesNeeded) {
             buffer[received..].Clear();
