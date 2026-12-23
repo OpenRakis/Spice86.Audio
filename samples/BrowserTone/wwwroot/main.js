@@ -1,14 +1,50 @@
-import { dotnet } from './_framework/dotnet.js';
+const query = new URLSearchParams(location.search);
+const options = {
+  latencyMs: Number(query.get('latency') ?? 100),
+  scriptBaseUrl: query.get('scripts'),
+};
 
-const { getAssemblyExports, getConfig, runMain } = await dotnet.create();
-await runMain();
-const { Tone } = await getAssemblyExports(getConfig().mainAssemblyName);
+// Same methods as Tone in Program.cs, but asynchronous.
+async function createWorkerTone() {
+  const worker = new Worker('./worker.js', { type: 'module' });
 
-const start = document.querySelector('#start');
-const stop = document.querySelector('#stop');
-start.addEventListener('click', () => Tone.Start());
-stop.addEventListener('click', () => Tone.Stop());
-setInterval(() => {
-  document.querySelector('#underruns').value = Tone.GetUnderruns();
+  // Spice86.Audio asks the page for audio output, because workers have none.
+  worker.addEventListener('message', async ({ data }) => {
+    if (data?.spice86Audio) {
+      (await import(data.spice86Audio)).serve(data.port);
+    }
+  });
+
+  const calls = new Map();
+  worker.addEventListener('message', ({ data: { id, result, error } }) => {
+    if (calls.has(id)) {
+      const { resolve, reject } = calls.get(id);
+      calls.delete(id);
+      error === undefined ? resolve(result) : reject(new Error(error));
+    }
+  });
+  let nextId = 0;
+  const call = (method, ...args) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    calls.set(id, { resolve, reject });
+    worker.postMessage({ id, method, args });
+  });
+
+  await call('create', options);
+  return Object.fromEntries(['Start', 'Stop', 'SetMuted', 'GetUnderruns']
+    .map((method) => [method, (...args) => call(method, ...args)]));
+}
+
+const tone = query.has('worker')
+  ? await createWorkerTone()
+  : await (await import('./tone.js')).createTone(options);
+
+const [start, stop, mute, underruns] = ['start', 'stop', 'mute', 'underruns']
+  .map((id) => document.getElementById(id));
+start.addEventListener('click', () => tone.Start());
+stop.addEventListener('click', () => tone.Stop());
+mute.addEventListener('change', () => tone.SetMuted(mute.checked));
+setInterval(async () => {
+  underruns.value = await tone.GetUnderruns();
 }, 250);
 start.disabled = stop.disabled = false;

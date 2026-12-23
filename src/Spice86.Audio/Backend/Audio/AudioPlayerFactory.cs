@@ -1,8 +1,11 @@
 namespace Spice86.Audio.Backend.Audio;
 
 using Spice86.Audio.Backend.Audio.CrossPlatform;
+using Spice86.Audio.Backend.Audio.CrossPlatform.Browser;
 using Spice86.Audio.Backend.Audio.DummyAudio;
 using Spice86.Audio.Filters;
+
+using System.Runtime.Versioning;
 
 /// <summary>
 /// Provides methods to create an audio player.
@@ -20,7 +23,7 @@ public class AudioPlayerFactory {
 
     /// <summary>
     /// Creates an instance of an <see cref="AudioPlayer"/> with the specified sample rate and frames per buffer.
-    /// Uses SDL on all platforms to keep audio behavior consistent.
+    /// Uses SDL on all desktop platforms to keep audio behavior consistent, and Web Audio in the browser.
     /// Falls back to a dummy engine if the native backend cannot be initialized.
     /// </summary>
     /// <param name="sampleRate">The sample rate of the audio player, in Hz.</param>
@@ -28,9 +31,14 @@ public class AudioPlayerFactory {
     /// <param name="prebufferMs">Prebuffer duration in milliseconds.</param>
     /// <param name="allowNegotiate">Whether to allow blocksize negotiation by the OS driver.</param>
     /// <returns>An instance of an <see cref="AudioPlayer"/>.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// In the browser, if <see cref="BrowserAudio.InitializeAsync"/> has not completed yet.
+    /// </exception>
     public AudioPlayer CreatePlayer(int sampleRate, int framesPerBuffer, int prebufferMs, bool allowNegotiate) {
         if (_audioEngine == AudioEngine.CrossPlatform) {
-            AudioPlayer? player = TryCreateCrossPlatformPlayer(sampleRate, framesPerBuffer, prebufferMs, allowNegotiate);
+            AudioPlayer? player = OperatingSystem.IsBrowser()
+                ? TryCreateBrowserPlayer(sampleRate, framesPerBuffer, prebufferMs)
+                : TryCreateCrossPlatformPlayer(sampleRate, framesPerBuffer, prebufferMs, allowNegotiate);
             if (player != null) {
                 return player;
             }
@@ -38,6 +46,16 @@ public class AudioPlayerFactory {
 
         return new DummyAudioPlayer(new AudioFormat(SampleRate: sampleRate, Channels: 2,
             SampleFormat: SampleFormat.IeeeFloat32));
+    }
+
+    [SupportedOSPlatform("browser")]
+    private static BrowserAudioPlayer? TryCreateBrowserPlayer(int sampleRate, int framesPerBuffer, int prebufferMs) {
+        if (BrowserAudio.InitializationFailed) {
+            return null;
+        }
+        AudioFormat format = new AudioFormat(SampleRate: sampleRate, Channels: 2,
+            SampleFormat: SampleFormat.IeeeFloat32);
+        return new BrowserAudioPlayer(format, framesPerBuffer > 0 ? framesPerBuffer : 1024, prebufferMs);
     }
 
     private static CrossPlatformAudioPlayer? TryCreateCrossPlatformPlayer(int sampleRate, int framesPerBuffer, int prebufferMs, bool allowNegotiate) {

@@ -1,61 +1,87 @@
-// Runs on the browser's audio thread. Holds a ring buffer of interleaved
-// float samples that the page (or a worker) fills through the message port.
+// Runs on the browser's audio thread. Plays interleaved float samples from a
+// ring buffer, which .NET fills through a message port.
 class Spice86AudioProcessor extends AudioWorkletProcessor {
-  constructor(options) {
+  constructor({ processorOptions: { channels, capacity, reportSamples } }) {
     super();
-    const { channels, ringFrames, reportFrames } = options.processorOptions;
     this.channels = channels;
-    this.ringFrames = ringFrames;
-    this.reportFrames = reportFrames;
-    this.ring = new Float32Array(ringFrames * channels);
-    this.readFrame = 0;
-    this.bufferedFrames = 0;
-    this.consumedSinceReport = 0;
+    this.ring = new Float32Array(capacity);
+    this.reportSamples = reportSamples;
+    this.read = 0;
+    this.buffered = 0;
+    this.consumed = 0;
     this.underruns = 0;
-    this.primed = false;
+    this.playing = false;
+    this.starving = true;
     this.closed = false;
-    this.port.onmessage = ({ data }) => this.receive(data);
+    // The node's own port only delivers the port that .NET holds the other end of.
+    this.port.onmessage = ({ data }) => {
+      this.stream = data;
+      this.stream.onmessage = (event) => this.receive(event.data);
+    };
   }
 
-  receive(data) {
-    if (data === 'close') {
+  receive(message) {
+    if (message instanceof Float32Array) {
+      this.append(message);
+    } else if (message === 'play') {
+      this.playing = true;
+    } else if (message === 'pause') {
+      this.playing = false;
+    } else if (message === 'flush') {
+      this.consumed += this.buffered;
+      this.buffered = 0;
+      this.starving = true;
+      this.report();
+    } else if (message === 'close') {
       this.closed = true;
-      return;
+      this.stream.close();
+      this.port.postMessage('closed');
     }
-    const frames = Math.min(data.length / this.channels, this.ringFrames - this.bufferedFrames);
-    const start = ((this.readFrame + this.bufferedFrames) % this.ringFrames) * this.channels;
-    const samples = frames * this.channels;
-    const first = Math.min(samples, this.ring.length - start);
-    this.ring.set(data.subarray(0, first), start);
-    this.ring.set(data.subarray(first, samples), 0);
-    this.bufferedFrames += frames;
-    this.primed = true;
   }
 
-  process(_inputs, outputs) {
+  // .NET tracks the free space, so the samples always fit.
+  append(samples) {
+    const start = (this.read + this.buffered) % this.ring.length;
+    const first = Math.min(samples.length, this.ring.length - start);
+    this.ring.set(samples.subarray(0, first), start);
+    this.ring.set(samples.subarray(first), 0);
+    this.buffered += samples.length;
+    this.starving = false;
+  }
+
+  report() {
+    this.stream.postMessage([this.consumed, this.underruns]);
+    this.consumed = 0;
+  }
+
+  process(_inputs, [output]) {
     if (this.closed) {
       return false;
     }
-    const output = outputs[0];
-    const wanted = output[0].length;
-    const frames = Math.min(wanted, this.bufferedFrames);
-    for (let i = 0; i < frames; i++) {
-      const base = ((this.readFrame + i) % this.ringFrames) * this.channels;
-      for (let channel = 0; channel < output.length; channel++) {
-        output[channel][i] = this.ring[base + channel];
-      }
-    }
-    // Output buffers start zeroed, so missing frames are already silent.
-    this.readFrame = (this.readFrame + frames) % this.ringFrames;
-    this.bufferedFrames -= frames;
-    if (frames < wanted && this.primed) {
-      this.underruns++;
+    if (!this.playing || this.starving) {
+      return true; // Output buffers start zeroed, so this plays silence.
     }
 
-    this.consumedSinceReport += frames;
-    if (this.consumedSinceReport >= this.reportFrames || (this.primed && frames < wanted)) {
-      this.port.postMessage([this.consumedSinceReport, this.underruns]);
-      this.consumedSinceReport = 0;
+    const wanted = output[0].length;
+    const frames = Math.min(wanted, Math.floor(this.buffered / this.channels));
+    let position = this.read;
+    for (let frame = 0; frame < frames; frame++) {
+      for (let channel = 0; channel < this.channels; channel++) {
+        output[channel][frame] = this.ring[position];
+        position = position + 1 === this.ring.length ? 0 : position + 1;
+      }
+    }
+    this.read = position;
+    this.buffered -= frames * this.channels;
+    this.consumed += frames * this.channels;
+
+    if (frames < wanted) {
+      // Counted once per gap. Playback goes on when new samples arrive.
+      this.starving = true;
+      this.underruns++;
+    }
+    if (this.starving || this.consumed >= this.reportSamples) {
+      this.report();
     }
     return true;
   }

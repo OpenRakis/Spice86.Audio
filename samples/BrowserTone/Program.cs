@@ -1,42 +1,69 @@
 using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
 
-using Spice86.Audio.Backend.Audio.CrossPlatform;
+using Spice86.Audio.Backend.Audio;
 using Spice86.Audio.Backend.Audio.CrossPlatform.Browser;
+using Spice86.Audio.Filters;
 
 [assembly: SupportedOSPlatform("browser")]
 
-await BrowserAudio.InitializeAsync();
-
-/// <summary>Plays a 440 Hz sine wave. Driven by the buttons in wwwroot/main.js.</summary>
+/// <summary>Plays a 440 Hz sine wave. Called from wwwroot/tone.js.</summary>
 internal static partial class Tone {
     private const double Frequency = 440.0;
     private const float Volume = 0.2f;
+    private const int FramesPerBuffer = 1024;
 
-    private static readonly BrowserAudioBackend Backend = new();
-    private static double _phase;
+    private static AudioPlayer? _player;
 
-    [JSExport]
-    internal static async Task Start() {
-        if (!Backend.Open(new AudioSpec { Callback = Fill })) {
-            throw new InvalidOperationException(Backend.LastError);
-        }
-        Backend.Start();
-        await BrowserAudio.ResumeAsync();
+    private static void Main() {
     }
 
     [JSExport]
-    internal static void Stop() => Backend.Close();
+    internal static Task Initialize(int latencyMs, string? scriptBaseUrl) =>
+        BrowserAudio.InitializeAsync(new BrowserAudioOptions { LatencyMs = latencyMs, ScriptBaseUrl = scriptBaseUrl });
 
     [JSExport]
-    internal static int GetUnderruns() => Backend.Underruns;
+    internal static void Start() {
+        if (_player != null) {
+            return;
+        }
+        _player = new AudioPlayerFactory(AudioEngine.CrossPlatform)
+            .CreatePlayer(48000, FramesPerBuffer, prebufferMs: 25, allowNegotiate: false);
+        _player.Start();
+        _ = RunMixerAsync(_player);
+    }
 
-    private static void Fill(Span<float> buffer) {
-        int channels = Backend.ObtainedSpec.Channels;
-        double step = 2 * Math.PI * Frequency / Backend.ObtainedSpec.SampleRate;
-        for (int i = 0; i < buffer.Length; i += channels) {
-            buffer.Slice(i, channels).Fill((float)Math.Sin(_phase) * Volume);
-            _phase = (_phase + step) % (2 * Math.PI);
+    [JSExport]
+    internal static void Stop() {
+        _player?.Dispose();
+        _player = null;
+    }
+
+    [JSExport]
+    internal static void SetMuted(bool muted) {
+        if (muted) {
+            _player?.MuteOutput();
+        } else {
+            _player?.UnmuteOutput();
+        }
+    }
+
+    [JSExport]
+    internal static int GetUnderruns() => (_player as BrowserAudioPlayer)?.Underruns ?? 0;
+
+    /// <summary>Takes the place of a mixer thread. Ends when the player is disposed.</summary>
+    private static async Task RunMixerAsync(AudioPlayer player) {
+        int channels = player.Format.Channels;
+        double step = 2 * Math.PI * Frequency / player.Format.SampleRate;
+        double phase = 0;
+        float[] buffer = new float[FramesPerBuffer * channels];
+
+        while (await player.WaitForSpaceAsync(buffer.Length)) {
+            for (int i = 0; i < buffer.Length; i += channels) {
+                buffer.AsSpan(i, channels).Fill((float)Math.Sin(phase) * Volume);
+                phase = (phase + step) % (2 * Math.PI);
+            }
+            player.TryWriteData(buffer);
         }
     }
 }
