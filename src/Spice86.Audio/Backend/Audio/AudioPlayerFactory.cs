@@ -26,7 +26,8 @@ public class AudioPlayerFactory {
     /// Uses SDL on all desktop platforms to keep audio behavior consistent, and Web Audio in the browser.
     /// Falls back to a dummy engine if the native backend cannot be initialized.
     /// </summary>
-    /// <param name="sampleRate">The sample rate of the audio player, in Hz.</param>
+    /// <param name="sampleRate">The sample rate of the audio player, in Hz. Ignored in the browser, where every player
+    /// runs at <see cref="BrowserAudioOptions.SampleRate"/>. Read the actual rate from <see cref="AudioPlayer.Format"/>.</param>
     /// <param name="framesPerBuffer">The number of frames per buffer, or 0 for the default value.</param>
     /// <param name="prebufferMs">Prebuffer duration in milliseconds.</param>
     /// <param name="allowNegotiate">Whether to allow blocksize negotiation by the OS driver.</param>

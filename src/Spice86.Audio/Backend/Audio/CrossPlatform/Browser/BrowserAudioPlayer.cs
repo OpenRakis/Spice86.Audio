@@ -10,6 +10,11 @@ using System.Runtime.Versioning;
 /// </summary>
 [SupportedOSPlatform("browser")]
 public sealed class BrowserAudioPlayer : AudioPlayer {
+    /// <summary>
+    /// Least audio to keep buffered while the app waits for room for its next write.
+    /// </summary>
+    private const int MinReserveMs = 20;
+
     private readonly JSObject _stream;
     private readonly int _capacity;
     private int _queuedSamples;
@@ -22,7 +27,7 @@ public sealed class BrowserAudioPlayer : AudioPlayer {
     /// </summary>
     /// <param name="format">Audio format. The sample rate is replaced by that of the audio context.</param>
     /// <param name="bufferFrames">Number of frames the app intends to write at a time.</param>
-    /// <param name="prebufferMs">Audio to buffer on top of <paramref name="bufferFrames"/>, in milliseconds.
+    /// <param name="prebufferMs">Audio to buffer on top of <paramref name="bufferFrames"/>, in milliseconds. At least 20.
     /// <see cref="BrowserAudioOptions.LatencyMs"/> applies if it is longer than the two together.</param>
     public BrowserAudioPlayer(AudioFormat format, int bufferFrames, int prebufferMs) : base(format) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferFrames);
@@ -32,10 +37,12 @@ public sealed class BrowserAudioPlayer : AudioPlayer {
         Format = format with { SampleRate = sampleRate };
         BufferFrames = bufferFrames;
 
-        int capacityFrames = Math.Max(bufferFrames + sampleRate * prebufferMs / 1000,
+        int capacityFrames = Math.Max(bufferFrames + sampleRate * Math.Max(prebufferMs, MinReserveMs) / 1000,
             sampleRate * BrowserAudio.Options.LatencyMs / 1000);
         _capacity = capacityFrames * format.Channels;
-        int reportSamples = Math.Min(bufferFrames / 2, capacityFrames / 4) * format.Channels;
+        // A write has room once only the reserve is left. Report often enough to learn that before the reserve is played.
+        int reserveFrames = capacityFrames - bufferFrames;
+        int reportSamples = Math.Min(bufferFrames, reserveFrames) / 2 * format.Channels;
         _stream = BrowserAudioInterop.OpenStream(host, format.Channels, _capacity, reportSamples, OnReport);
     }
 

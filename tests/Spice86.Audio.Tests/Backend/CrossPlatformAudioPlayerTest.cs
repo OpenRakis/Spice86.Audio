@@ -30,12 +30,26 @@ public class CrossPlatformAudioPlayerTest {
     public async Task Callback_WhenQueueIsPartlyFilled_PlaysQueuedSamplesThenSilence() {
         FakeAudioBackend backend = new();
         using CrossPlatformAudioPlayer player = CreatePlayer(backend);
-        player.WriteData(new float[] { 0.1f, 0.2f, 0.3f });
+        player.WriteData(new float[] { 0.1f, 0.2f, 0.3f, 0.4f });
 
         float[] output = await backend.RequestAudio().WaitAsync(CallbackTimeout);
 
-        output.Should().Equal(0.1f, 0.2f, 0.3f, 0f, 0f, 0f, 0f, 0f);
+        output.Should().Equal(0.1f, 0.2f, 0.3f, 0.4f, 0f, 0f, 0f, 0f);
         player.QueuedSamples.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Callback_WhenLastFrameIsIncomplete_KeepsItUntilTheRestIsWritten() {
+        FakeAudioBackend backend = new();
+        using CrossPlatformAudioPlayer player = CreatePlayer(backend);
+        player.WriteData(new float[] { 0.1f, 0.2f, 0.3f });
+
+        float[] first = await backend.RequestAudio().WaitAsync(CallbackTimeout);
+        player.WriteData(new float[] { 0.4f, 0.5f, 0.6f });
+        float[] second = await backend.RequestAudio().WaitAsync(CallbackTimeout);
+
+        first.Should().Equal(0.1f, 0.2f, 0f, 0f, 0f, 0f, 0f, 0f);
+        second.Should().Equal(0.3f, 0.4f, 0.5f, 0.6f, 0f, 0f, 0f, 0f);
     }
 
     [Fact]
@@ -79,10 +93,10 @@ public class CrossPlatformAudioPlayerTest {
     }
 
     [Fact]
-    public async Task WaitForSpaceAsync_ForMoreThanCapacity_CompletesWhenQueueIsEmpty() {
+    public async Task WaitForSpaceAsync_ForMoreThanCapacity_CompletesWhenNoWholeFrameIsQueued() {
         FakeAudioBackend backend = new();
         using CrossPlatformAudioPlayer player = CreatePlayer(backend);
-        player.TryWriteData(new float[1]);
+        player.TryWriteData(new float[3]);
         Task<bool> wait = player.WaitForSpaceAsync(Capacity * 10);
         wait.IsCompleted.Should().BeFalse();
 

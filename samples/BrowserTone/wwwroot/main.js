@@ -3,6 +3,7 @@ const options = {
   latencyMs: Number(query.get('latency') ?? 100),
   scriptBaseUrl: query.get('scripts'),
 };
+const framesPerBuffer = Number(query.get('frames') ?? 1024);
 
 // Same methods as Tone in Program.cs, but asynchronous.
 async function createWorkerTone() {
@@ -41,7 +42,7 @@ const tone = query.has('worker')
 
 const [start, stop, mute, underruns] = ['start', 'stop', 'mute', 'underruns']
   .map((id) => document.getElementById(id));
-start.addEventListener('click', () => tone.Start());
+start.addEventListener('click', () => tone.Start(framesPerBuffer));
 stop.addEventListener('click', () => tone.Stop());
 mute.addEventListener('change', () => tone.SetMuted(mute.checked));
 setInterval(async () => {

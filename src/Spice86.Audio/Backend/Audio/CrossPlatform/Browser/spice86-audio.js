@@ -10,6 +10,7 @@
 //   });
 //
 // Samples then go straight from the worker to the audio thread, so a busy page can't interrupt them.
+// The exception is WebKit, where a busy page still causes gaps.
 
 const PageTimeoutMs = 10_000;
 

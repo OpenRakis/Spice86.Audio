@@ -11,7 +11,6 @@ using Spice86.Audio.Filters;
 internal static partial class Tone {
     private const double Frequency = 440.0;
     private const float Volume = 0.2f;
-    private const int FramesPerBuffer = 1024;
 
     private static AudioPlayer? _player;
 
@@ -23,14 +22,14 @@ internal static partial class Tone {
         BrowserAudio.InitializeAsync(new BrowserAudioOptions { LatencyMs = latencyMs, ScriptBaseUrl = scriptBaseUrl });
 
     [JSExport]
-    internal static void Start() {
+    internal static void Start(int framesPerBuffer) {
         if (_player != null) {
             return;
         }
         _player = new AudioPlayerFactory(AudioEngine.CrossPlatform)
-            .CreatePlayer(48000, FramesPerBuffer, prebufferMs: 25, allowNegotiate: false);
+            .CreatePlayer(48000, framesPerBuffer, prebufferMs: 25, allowNegotiate: false);
         _player.Start();
-        _ = RunMixerAsync(_player);
+        _ = RunMixerAsync(_player, framesPerBuffer);
     }
 
     [JSExport]
@@ -52,11 +51,11 @@ internal static partial class Tone {
     internal static int GetUnderruns() => (_player as BrowserAudioPlayer)?.Underruns ?? 0;
 
     /// <summary>Takes the place of a mixer thread. Ends when the player is disposed.</summary>
-    private static async Task RunMixerAsync(AudioPlayer player) {
+    private static async Task RunMixerAsync(AudioPlayer player, int framesPerBuffer) {
         int channels = player.Format.Channels;
         double step = 2 * Math.PI * Frequency / player.Format.SampleRate;
         double phase = 0;
-        float[] buffer = new float[FramesPerBuffer * channels];
+        float[] buffer = new float[framesPerBuffer * channels];
 
         while (await player.WaitForSpaceAsync(buffer.Length)) {
             for (int i = 0; i < buffer.Length; i += channels) {

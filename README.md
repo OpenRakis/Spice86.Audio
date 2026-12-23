@@ -232,7 +232,7 @@ AudioPlayer CreatePlayer(
     bool allowNegotiate)  // let the OS driver adjust buffer size
 ```
 
-Falls back to `DummyAudioPlayer` if the native backend cannot be opened. In the browser it throws an `InvalidOperationException` if `BrowserAudio.InitializeAsync` has not completed, and `allowNegotiate` has no effect.
+Falls back to `DummyAudioPlayer` if the native backend cannot be opened. In the browser it throws an `InvalidOperationException` if `BrowserAudio.InitializeAsync` has not completed, and `allowNegotiate` has no effect. `sampleRate` has no effect there either: every player runs at `BrowserAudioOptions.SampleRate` (48000 by default), so generate audio at `player.Format.SampleRate`.
 
 ---
 
@@ -459,7 +459,7 @@ The scripts are embedded in the assembly, so there is nothing to host. [`samples
 - **Latency:** `BrowserAudioOptions.LatencyMs` (100 by default) sets how much audio is buffered. If the thread that runs .NET is busy for longer than that, playback has a gap, which `BrowserAudioPlayer.Underruns` counts.
 - **Threads:** the library is built for single-threaded WebAssembly. It does not need `WasmEnableThreads` or COOP/COEP headers.
 
-**Running .NET in a Web Worker** keeps a busy page from interrupting the sound. Workers have no audio output of their own, so the page has to answer the library's request for it. Add this listener before the worker calls `InitializeAsync`:
+**Running .NET in a Web Worker** keeps a busy page from interrupting the sound in Chrome and Firefox. In WebKit, the engine of Safari, a busy page still causes gaps, so raise `LatencyMs` there if the page stalls for longer than the buffer lasts. Workers have no audio output of their own, so the page has to answer the library's request for it. Add this listener before the worker calls `InitializeAsync`:
 
 ```js
 worker.addEventListener('message', async ({ data }) => {

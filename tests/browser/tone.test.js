@@ -161,6 +161,28 @@ for (const [name, url] of [['page', '/?'], ['worker', '/?worker&']]) {
   });
 }
 
+test('page: large writes cause no gaps', async (t) => {
+  const page = await open(t, '/?frames=4096');
+  await start(page);
+  await page.waitForTimeout(2000);
+  await assertTone(page);
+  assert.equal(await underruns(page), 0);
+});
+
+test('page: initialization can be retried with hosted scripts', async (t) => {
+  const page = await open(t, '/strict/?');
+  // The policy blocks the embedded scripts.
+  await page.waitForEvent('pageerror', { timeout: 30_000 });
+  await page.evaluate(async () => {
+    const { getAssemblyExports, getConfig } = globalThis.getDotnetRuntime(0);
+    const { Tone } = await getAssemblyExports(getConfig().mainAssemblyName);
+    await Tone.Initialize(100, '/audio');
+    Tone.Start(1024);
+  });
+  await page.waitForFunction(() => globalThis.tap?.context.currentTime > 0.5);
+  await assertTone(page);
+});
+
 // Keeps the page's thread busy for a while, several times.
 const block = (page, milliseconds) => page.evaluate(async (duration) => {
   for (let i = 0; i < 10; i++) {
@@ -185,7 +207,9 @@ test('page: recovers from a stall longer than the buffer', async (t) => {
   await assertTone(page);
 });
 
-test('worker: long stalls of the page cause no gaps', async (t) => {
+// WebKit delivers messages between a worker and the audio thread through the page's thread.
+const webkitGaps = process.env.BROWSER === 'webkit' && 'a busy page causes gaps in WebKit';
+test('worker: long stalls of the page cause no gaps', { todo: webkitGaps }, async (t) => {
   const page = await open(t, '/?worker');
   await start(page);
   await block(page, 300);

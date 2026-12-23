@@ -60,7 +60,10 @@ public sealed class CrossPlatformAudioPlayer : AudioPlayer {
         }
 
         int samplesNeeded = buffer.Length;
-        int received = _queue.NonblockingBulkDequeue(buffer, samplesNeeded);
+        // Leave an incomplete frame in the queue until the rest of it is written. Padding it with silence
+        // would shift the samples that follow to the wrong channel.
+        int available = Math.Min(_queue.Size, samplesNeeded);
+        int received = _queue.NonblockingBulkDequeue(buffer, available - available % Format.Channels);
 
         if (received < samplesNeeded) {
             buffer[received..].Clear();
@@ -108,7 +111,8 @@ public sealed class CrossPlatformAudioPlayer : AudioPlayer {
 
     /// <inheritdoc/>
     public override Task<bool> WaitForSpaceAsync(int samples, CancellationToken cancellationToken = default) =>
-        _queue.WaitForSpaceAsync(samples, cancellationToken);
+        // An incomplete frame stays in the queue until the rest of it is written, so don't wait for that part.
+        _queue.WaitForSpaceAsync(Math.Min(samples, _queue.MaxCapacity - (Format.Channels - 1)), cancellationToken);
 
     /// <summary>
     /// Gets the number of queued samples.

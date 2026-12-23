@@ -13,21 +13,34 @@ internal static partial class BrowserAudioInterop {
     private const string ModuleFile = "spice86-audio.js";
     private const string WorkletFile = "spice86-audio-worklet.js";
 
+    private static int _importAttempts;
+
     /// <summary>
     /// Imports the module and connects to the page's audio context.
     /// </summary>
     public static async Task<JSObject> CreateHostAsync(BrowserAudioOptions options) {
         if (options.ScriptBaseUrl == null) {
             string module = Convert.ToBase64String(Encoding.UTF8.GetBytes(ReadResource(ModuleFile)));
-            await JSHost.ImportAsync(ModuleName, $"data:text/javascript;base64,{module}");
+            await ImportModuleAsync($"data:text/javascript;base64,{module}");
             return await CreateHostAsync(options.SampleRate, null, ReadResource(WorkletFile));
         }
 
         // ImportAsync would resolve a relative URL against the .NET runtime's own folder.
         using JSObject location = JSHost.GlobalThis.GetPropertyAsJSObject("location")!;
         Uri folder = new(new Uri(location.GetPropertyAsString("href")!), options.ScriptBaseUrl.TrimEnd('/') + "/");
-        await JSHost.ImportAsync(ModuleName, new Uri(folder, ModuleFile).AbsoluteUri);
+        await ImportModuleAsync(new Uri(folder, ModuleFile).AbsoluteUri);
         return await CreateHostAsync(options.SampleRate, new Uri(folder, WorkletFile).AbsoluteUri, null);
+    }
+
+    /// <summary>
+    /// The .NET runtime remembers a failed import under its module name and never tries that name again.
+    /// Importing under a throwaway name first keeps <see cref="ModuleName"/> usable for a retry with other options.
+    /// </summary>
+    private static async Task ImportModuleAsync(string url) {
+        using (await JSHost.ImportAsync($"{ModuleName}.{++_importAttempts}", url)) {
+        }
+        using (await JSHost.ImportAsync(ModuleName, url)) {
+        }
     }
 
     [JSImport("createHost", ModuleName)]
