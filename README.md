@@ -6,13 +6,13 @@
 [![CI](https://github.com/OpenRakis/Spice86.Audio/actions/workflows/pr.yml/badge.svg?branch=main)](https://github.com/OpenRakis/Spice86.Audio/actions/workflows/pr.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green?logo=apache)](LICENSE)
 [![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey?logo=github)](https://github.com/OpenRakis/Spice86.Audio)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Browser-lightgrey?logo=github)](https://github.com/OpenRakis/Spice86.Audio)
 
 ---
 
 ## Overview
 
-`Spice86.Audio` is the audio subsystem extracted from [Spice86](https://github.com/OpenRakis/Spice86), a DOS program emulator. It provides everything needed to render and output real-time PCM audio on Windows, Linux, and macOS — without any native binary dependencies.
+`Spice86.Audio` is the audio subsystem extracted from [Spice86](https://github.com/OpenRakis/Spice86), a DOS program emulator. It provides everything needed to render and output real-time PCM audio on Windows, Linux, macOS, and in the browser (.NET WebAssembly) — without any native binary dependencies.
 
 The library is a faithful C# port of the audio pipeline used by [DOSBox Staging](https://github.com/dosbox-staging/dosbox-staging) and [SDL2](https://www.libsdl.org/), adapted for modern .NET. It is used by `Spice86.Core` to support emulated audio devices — Sound Blaster, OPL2, OPL3, Adlib Gold, PC Speaker, and more.
 
@@ -25,6 +25,7 @@ The library is a faithful C# port of the audio pipeline used by [DOSBox Staging]
 |---|---|
 | 🟢 100% managed C# | No bundled native binaries |
 | 🔊 Callback-driven output | WASAPI · ALSA · CoreAudio |
+| 🌐 Browser output | Web Audio (AudioWorklet), on the page or in a Web Worker |
 | 🔒 Thread-safe queue | `RWQueue<T>` — lock-friendly circular buffer |
 | 🎛️ Rich filter chain | Compressor · Reverb · Chorus · Noise gate · Crossfeed · IIR · Speex |
 | 🔇 Graceful fallback | `DummyAudioPlayer` when no audio device is available |
@@ -45,6 +46,7 @@ The library is a faithful C# port of the audio pipeline used by [DOSBox Staging]
    - [Filters & effects](#filters--effects)
    - [Mixer state](#mixer-state)
 7. [How-Tos](#how-tos)
+   - [Play audio in the browser](#play-audio-in-the-browser)
 8. [Platform Support](#platform-support)
 9. [Building and Testing](#building-and-testing)
 10. [License and Credits](#license-and-credits)
@@ -73,10 +75,13 @@ flowchart TD
         Mac("SdlMacBackend\n🍎 CoreAudio")
     end
 
+    Web("BrowserAudioPlayer\n🌐 AudioWorklet")
+
     App -->|"CreatePlayer()"| Factory
     Factory --> AP
     AP --> CPP
     AP --> Dummy
+    AP --> Web
     CPP -->|"producer"| Queue
     Queue -->|"consumer callback"| Win
     Queue -->|"consumer callback"| Lin
@@ -188,7 +193,7 @@ player.Dispose();
 ```
 
 > [!IMPORTANT]
-> `WriteData` blocks the calling thread when the internal `RWQueue<float>` is full. Call it from a dedicated mixer thread, not from the audio callback or UI thread.
+> `WriteData` blocks the calling thread when the internal `RWQueue<float>` is full. Call it from a dedicated mixer thread, not from the audio callback or UI thread. Where blocking is not an option, as in the browser, use `TryWriteData` and `WaitForSpaceAsync` ([example](#play-audio-in-the-browser)).
 
 ---
 
@@ -211,9 +216,11 @@ player.Dispose();
 |---|---|
 | `AudioEngine` | Enum: `CrossPlatform` (default) or `Dummy` (silent). |
 | `AudioPlayerFactory` | Creates an `AudioPlayer` for the chosen engine. |
-| `AudioPlayer` | Abstract base: `WriteData(Span<float>)`, `Start()`, `ClearQueuedData()`, `MuteOutput()`, `UnmuteOutput()`. |
+| `AudioPlayer` | Abstract base: `WriteData(Span<float>)`, `TryWriteData(Span<float>)`, `WaitForSpaceAsync(int)`, `Start()`, `ClearQueuedData()`, `MuteOutput()`, `UnmuteOutput()`. |
 | `CrossPlatformAudioPlayer` | Callback-based player backed by an `IAudioBackend`. Uses `RWQueue<float>` for lock-friendly producer/consumer handoff. |
-| `DummyAudioPlayer` | No-op player for headless / test scenarios. |
+| `BrowserAudioPlayer` | Browser player. Writes straight into the buffer of an AudioWorklet and counts `Underruns`. |
+| `BrowserAudio` | Browser setup: `InitializeAsync(BrowserAudioOptions?)`, `ResumeAsync()`. |
+| `DummyAudioPlayer` | Silent player for headless / test scenarios. Accepts data at playback speed. |
 
 #### `AudioPlayerFactory.CreatePlayer`
 
@@ -225,7 +232,7 @@ AudioPlayer CreatePlayer(
     bool allowNegotiate)  // let the OS driver adjust buffer size
 ```
 
-Falls back to `DummyAudioPlayer` if the native backend cannot be opened.
+Falls back to `DummyAudioPlayer` if the native backend cannot be opened. In the browser it throws an `InvalidOperationException` if `BrowserAudio.InitializeAsync` has not completed, and `allowNegotiate` has no effect. `sampleRate` has no effect there either: every player runs at `BrowserAudioOptions.SampleRate` (48000 by default), so generate audio at `player.Format.SampleRate`.
 
 ---
 
@@ -237,7 +244,9 @@ Falls back to `DummyAudioPlayer` if the native backend cannot be opened.
 |---|---|
 | `BulkEnqueue(Span<T>)` | **Blocking** — waits until space is available. |
 | `NonblockingBulkEnqueue(Span<T>)` | Returns immediately; may enqueue fewer items than requested. |
-| `BulkDequeue(Span<T>, int)` | Drains up to the requested count; fills remainder with silence on underrun. |
+| `BulkDequeue(Span<T>, int)` | **Blocking** — waits until the requested count has been dequeued. |
+| `NonblockingBulkDequeue(Span<T>, int)` | Returns immediately with the items that are available. The audio callback uses it and pads with silence. |
+| `WaitForSpaceAsync(int)` | Completes when there is room, without blocking a thread. Returns `false` once the queue is stopped. |
 | `Clear()` | Empties the queue and unblocks waiting producer threads. |
 | `Stop()` | Signals shutdown; unblocks all waiters permanently. |
 | `Size`, `MaxCapacity`, `IsFull`, `IsEmpty` | Introspection properties. |
@@ -420,6 +429,54 @@ while (true)
 }
 ```
 
+### Play audio in the browser
+
+In a .NET WebAssembly app, set audio up once at startup, then write without blocking:
+
+```csharp
+using Spice86.Audio.Backend.Audio;
+using Spice86.Audio.Backend.Audio.CrossPlatform.Browser;
+using Spice86.Audio.Filters;
+
+await BrowserAudio.InitializeAsync(); // before CreatePlayer
+
+var factory = new AudioPlayerFactory(AudioEngine.CrossPlatform);
+using AudioPlayer player = factory.CreatePlayer(48000, 1024, 25, false);
+player.Start();
+
+var buffer = new float[1024 * 2];
+while (await player.WaitForSpaceAsync(buffer.Length)) // false once the player is disposed
+{
+    FillAudioData(buffer);
+    player.TryWriteData(buffer);
+}
+```
+
+The scripts are embedded in the assembly, so there is nothing to host. [`samples/BrowserTone`](samples/BrowserTone) is a complete app.
+
+- **User interaction:** browsers keep audio suspended until the user clicks, taps or presses a key on the page. The library then starts it by itself. Until that happens nothing is played, so `WaitForSpaceAsync` stops completing once the buffer is full.
+- **Blocking:** `WriteData` throws if the data does not fit, because threads cannot block in the browser.
+- **Latency:** `BrowserAudioOptions.LatencyMs` (100 by default) sets how much audio is buffered. If the thread that runs .NET is busy for longer than that, playback has a gap, which `BrowserAudioPlayer.Underruns` counts.
+- **Threads:** the library is built for single-threaded WebAssembly. It does not need `WasmEnableThreads` or COOP/COEP headers.
+
+**Running .NET in a Web Worker** keeps a busy page from interrupting the sound in Chrome and Firefox. In WebKit, the engine of Safari, a busy page still causes gaps, so raise `LatencyMs` there if the page stalls for longer than the buffer lasts. Workers have no audio output of their own, so the page has to answer the library's request for it. Add this listener before the worker calls `InitializeAsync`:
+
+```js
+worker.addEventListener('message', async ({ data }) => {
+  if (data?.spice86Audio) {
+    (await import(data.spice86Audio)).serve(data.port);
+  }
+});
+```
+
+`serve` returns a function that shuts the page's audio output down. Call it if the page terminates the worker.
+
+**With a strict Content-Security-Policy** the embedded scripts are blocked, because they load through `data:` and `blob:` URLs. Copy the two files from the `browser` folder of the NuGet package to your site and pass their location:
+
+```csharp
+await BrowserAudio.InitializeAsync(new BrowserAudioOptions { ScriptBaseUrl = "/audio" });
+```
+
 ### Apply reverb and chorus to a channel
 
 ```csharp
@@ -450,7 +507,7 @@ using AudioPlayer player = factory.CreatePlayer(48000, 1024, 0, false);
 player.Start();
 
 Span<float> data = stackalloc float[2048];
-player.WriteData(data); // never blocks — discards data immediately
+player.WriteData(data); // discards the data, after waiting as long as it would have taken to play
 ```
 
 ### Build a custom filter pipeline
@@ -490,6 +547,7 @@ AudioFrame Process(AudioFrame input)
 | 🪟 Windows | `SdlWindowsBackend` | **WASAPI** (COM interop) | Available on all modern Windows versions |
 | 🐧 Linux | `SdlLinuxBackend` | **ALSA** (`libasound`) | Uses the system ALSA library |
 | 🍎 macOS | `SdlMacBackend` | **CoreAudio** AudioQueue | Works on Intel and Apple Silicon |
+| 🌐 Browser | `BrowserAudioPlayer` | **Web Audio** (AudioWorklet) | .NET WebAssembly, tested in Chrome and Firefox |
 | ☁️ Any / CI | `DummyAudioPlayer` | None | Automatic fallback when no device is found |
 
 All native interop is implemented directly in C# using `LibraryImport` / P/Invoke. No bundled `.so`, `.dll`, or `.dylib` files are included.
@@ -504,10 +562,17 @@ dotnet build src/Spice86.Audio.slnx --configuration Release
 
 # Run tests
 dotnet test tests/Spice86.Audio.Tests
+
+# Run the browser tests (needs Node.js)
+dotnet publish samples/BrowserTone --configuration Release
+cd tests/browser
+npm ci
+npx playwright install chromium
+npm test
 ```
 
 > [!NOTE]
-> CI runs automatically on all three platforms (Windows, Linux, macOS) on every pull request and on every push to `main`.
+> CI runs the build and unit tests on all three platforms (Windows, Linux, macOS), and the browser tests in Chromium, on every pull request and on every push to `main`.
 
 ---
 

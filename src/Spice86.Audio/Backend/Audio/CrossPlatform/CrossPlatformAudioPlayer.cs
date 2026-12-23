@@ -60,7 +60,9 @@ public sealed class CrossPlatformAudioPlayer : AudioPlayer {
         }
 
         int samplesNeeded = buffer.Length;
-        int received = _queue.BulkDequeue(buffer, samplesNeeded);
+        // Leave an incomplete frame in the queue until the rest of it is written. Padding it with silence
+        // would shift the samples that follow to the wrong channel.
+        int received = _queue.NonblockingBulkDequeue(buffer, samplesNeeded, Format.Channels);
 
         if (received < samplesNeeded) {
             buffer[received..].Clear();
@@ -94,10 +96,22 @@ public sealed class CrossPlatformAudioPlayer : AudioPlayer {
 
     /// <inheritdoc/>
     public override int WriteData(Span<float> data) {
+        if (OperatingSystem.IsBrowser() && _queue.IsRunning && _queue.MaxCapacity - _queue.Size < data.Length) {
+            throw CreateWouldBlockException();
+        }
+
         // BulkEnqueue(Span<T>) processes in chunks within lock acquisitions,
         // avoiding the need to copy to a temporary array.
         return _queue.BulkEnqueue(data);
     }
+
+    /// <inheritdoc/>
+    public override int TryWriteData(Span<float> data) => _queue.NonblockingBulkEnqueue(data);
+
+    /// <inheritdoc/>
+    public override Task<bool> WaitForSpaceAsync(int samples, CancellationToken cancellationToken = default) =>
+        // An incomplete frame stays in the queue until the rest of it is written, so don't wait for that part.
+        _queue.WaitForSpaceAsync(Math.Min(samples, _queue.MaxCapacity - (Format.Channels - 1)), cancellationToken);
 
     /// <summary>
     /// Gets the number of queued samples.

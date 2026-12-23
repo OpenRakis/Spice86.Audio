@@ -156,4 +156,83 @@ public class RWQueueTest {
         queue.Dequeue(out success).Should().Be(40);
         success.Should().BeTrue();
     }
+
+    [Fact]
+    public void NonblockingBulkDequeue_WhenEmpty_ReturnsZeroAndLeavesTargetUntouched() {
+        RWQueue<int> queue = new RWQueue<int>(4);
+        int[] target = [7, 7];
+
+        queue.NonblockingBulkDequeue(target, 2).Should().Be(0);
+
+        target.Should().Equal(7, 7);
+    }
+
+    [Fact]
+    public void NonblockingBulkDequeue_WhenFewerItemsThanRequested_ReturnsWhatIsAvailable() {
+        RWQueue<int> queue = new RWQueue<int>(4);
+        queue.Enqueue(1);
+        queue.Enqueue(2);
+        int[] target = [7, 7, 7];
+
+        queue.NonblockingBulkDequeue(target, 3).Should().Be(2);
+
+        target.Should().Equal(1, 2, 7);
+        queue.IsEmpty.Should().BeTrue();
+    }
+
+    [Fact]
+    public void NonblockingBulkDequeue_AcrossWrapAround_KeepsOrderAndRemainder() {
+        RWQueue<int> queue = new RWQueue<int>(4);
+        queue.BulkEnqueue([1, 2, 3], 0, 3);
+        queue.NonblockingBulkDequeue(new int[2], 2).Should().Be(2);
+        queue.BulkEnqueue([4, 5, 6], 0, 3);
+        int[] target = new int[3];
+
+        queue.NonblockingBulkDequeue(target, 3).Should().Be(3);
+
+        target.Should().Equal(3, 4, 5);
+        queue.Size.Should().Be(1);
+    }
+
+    [Fact]
+    public void NonblockingBulkDequeue_WithGroupSize_LeavesIncompleteGroupQueued() {
+        RWQueue<int> queue = new RWQueue<int>(8);
+        queue.BulkEnqueue([1, 2, 3], 0, 3);
+        int[] target = [7, 7, 7, 7];
+
+        queue.NonblockingBulkDequeue(target, 4, groupSize: 2).Should().Be(2);
+        queue.NonblockingBulkDequeue(target.AsSpan(2), 2, groupSize: 2).Should().Be(0);
+        target.Should().Equal(1, 2, 7, 7);
+
+        queue.Enqueue(4);
+        queue.NonblockingBulkDequeue(target, 4, groupSize: 2).Should().Be(2);
+        target.Should().Equal(3, 4, 7, 7);
+    }
+
+    [Fact]
+    public void NonblockingBulkDequeue_AfterStop_DrainsRemainingItems() {
+        RWQueue<int> queue = new RWQueue<int>(4);
+        queue.Enqueue(1);
+        queue.Stop();
+        int[] target = new int[2];
+
+        queue.NonblockingBulkDequeue(target, 2).Should().Be(1);
+        queue.NonblockingBulkDequeue(target, 2).Should().Be(0);
+
+        target[0].Should().Be(1);
+    }
+
+    [Fact]
+    public async Task NonblockingBulkDequeue_WakesBlockedProducer() {
+        RWQueue<int> queue = new RWQueue<int>(2);
+        queue.BulkEnqueue([1, 2], 0, 2);
+        Task<int> producer = Task.Run(() => queue.BulkEnqueue([3, 4], 0, 2));
+        await Task.Delay(50);
+        producer.IsCompleted.Should().BeFalse();
+
+        queue.NonblockingBulkDequeue(new int[2], 2).Should().Be(2);
+
+        (await producer.WaitAsync(TimeSpan.FromSeconds(5))).Should().Be(2);
+        queue.Size.Should().Be(2);
+    }
 }
