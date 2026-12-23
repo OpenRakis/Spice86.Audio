@@ -28,3 +28,50 @@ jobs:
     - name: Build with dotnet
       working-directory: ./src
       run: dotnet build --configuration Release
+
+    - name: Run unit tests
+      run: dotnet test tests/Spice86.Audio.Tests
+
+  browser:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            browser: chromium
+          # The closest thing to Safari. Informational: a failure here does not fail the run.
+          - os: macos-latest
+            browser: webkit
+            optional: true
+      fail-fast: false
+
+    name: browser (${{ matrix.browser }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional == true }}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+
+    - name: Publish the browser sample
+      run: dotnet publish samples/BrowserTone --configuration Release
+
+    - name: Install the browser
+      working-directory: ./tests/browser
+      run: |
+        npm ci
+        npx playwright install --with-deps ${{ matrix.browser }}
+
+    - name: Run browser tests
+      working-directory: ./tests/browser
+      run: npm test
+      env:
+        BROWSER: ${{ matrix.browser }}
