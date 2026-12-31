@@ -1,4 +1,4 @@
-name: Test and Publish NuGet
+﻿name: Test and Publish NuGet
 
 # Trigger the workflow on push to master
 on:
@@ -8,6 +8,8 @@ on:
 
 jobs:
   build:
+    permissions:
+      id-token: write  # enable GitHub OIDC token issuance for this job
     strategy:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
@@ -27,7 +29,14 @@ jobs:
         working-directory: ./src/Spice86.Audio
         run: dotnet pack --include-symbols --include-source --configuration Release -p:NoWarn=1591
 
+      - name: NuGet login (OIDC → temp API key)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+
       - name: Upload NuGet Spice86.Audio
         if: github.ref == 'refs/heads/main' && matrix.os == 'ubuntu-latest'
         working-directory: ./src/Spice86.Audio/bin/Release
-        run: dotnet nuget push Spice86.Audio.14.0.0.nupkg --api-key "${{ secrets.NUGET_API_KEY }}" --source "https://api.nuget.org/v3/index.json" --skip-duplicate
+        run: dotnet nuget push Spice86.Audio.14.0.0.nupkg --api-key ${{steps.login.outputs.NUGET_API_KEY}} --source "https://api.nuget.org/v3/index.json" --skip-duplicate
