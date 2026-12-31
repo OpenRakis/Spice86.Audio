@@ -24,8 +24,8 @@
             ]]>
 		</PackageReleaseNotes>
 		<Authors>Kevin Ferrare, Igor Savin, Maximilien Noal, Stefan Hueg</Authors>
-		<PackageTags>reverse-engineering;avalonia;debugger;assembly;emulator;cross-platform</PackageTags>
-		<Description>Reverse engineer and rewrite real mode dos programs</Description>
+		<PackageTags>audio;cross-platform</PackageTags>
+		<Description>Cross-platform audio backend, software mixer, and effects.</Description>
 		<PackageProjectUrl>https://github.com/OpenRakis/Spice86</PackageProjectUrl>
 		<RepositoryUrl>https://github.com/OpenRakis/Spice86</RepositoryUrl>
 		<PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
